@@ -83,6 +83,8 @@ export class SchemaPipeline extends Construct {
 
         // Schema Agent permissions: S3 read raw, S3 write docs, Bedrock InvokeModel
         rawBucket.grantRead(this.schemaAgent);
+        // Schema Agent manifests go to the raw bucket under _manifests/
+        rawBucket.grantPut(this.schemaAgent, "_manifests/*");
         docsBucket.grantReadWrite(this.schemaAgent);
 
         this.schemaAgent.addToRolePolicy(
@@ -115,8 +117,9 @@ export class SchemaPipeline extends Construct {
             },
         });
 
-        // Hydration permissions: S3 read docs, DynamoDB read/write, Bedrock StartIngestionJob
-        docsBucket.grantRead(this.hydrationFunction);
+        // Hydration permissions: S3 read/write/delete docs, DynamoDB read/write, Bedrock StartIngestionJob
+        docsBucket.grantReadWrite(this.hydrationFunction);
+        docsBucket.grantDelete(this.hydrationFunction);
         hydrationTable.grantReadWriteData(this.hydrationFunction);
 
         // Neptune access for graph sync
@@ -207,7 +210,7 @@ export class SchemaPipeline extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "S3 read grant uses wildcard for object keys within scoped docs bucket",
+                    reason: "S3 read/write/delete grants use wildcard for object keys within scoped docs bucket",
                 },
             ],
             true
