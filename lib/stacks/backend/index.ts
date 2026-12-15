@@ -14,7 +14,7 @@ import { Auth } from "./constructs/auth";
 import { KnowledgeBase } from "./constructs/knowledge-base";
 import { Memory } from "./constructs/memory";
 import { RealtimeMonitor } from "./constructs/realtime-monitor";
-import { Analytics } from "./constructs/analytics";
+import { Analytics, CostControlsDef, TableDef } from "./constructs/analytics";
 import { NeptuneServerless } from "./constructs/neptune";
 import { SchemaIngest } from "./constructs/schema-discovery/ingest";
 import { SchemaPipeline } from "./constructs/schema-discovery/pipeline";
@@ -160,7 +160,7 @@ export class Backend extends Stack {
         // Analytics: Glue catalog + Athena for structured data queries
         // Table definitions are driven from cdk.json context.analytics.tables
         const analyticsCtx = this.node.tryGetContext("analytics") as
-            | { databaseName?: string; tables?: unknown[] }
+            | (CostControlsDef & { databaseName?: string; tables?: unknown[] })
             | undefined;
         if (!analyticsCtx?.tables?.length) {
             throw new Error(
@@ -169,8 +169,11 @@ export class Backend extends Stack {
         }
         const analytics = new Analytics(this, "analytics", {
             dataBucket: knowledgeBase.dataBucket,
-            tables: analyticsCtx.tables as import("./constructs/analytics").TableDef[],
+            tables: analyticsCtx.tables as TableDef[],
             databaseName: analyticsCtx.databaseName,
+            bytesScannedCutoffPerQuery: analyticsCtx.bytesScannedCutoffPerQuery,
+            dailyScanLimitBytes: analyticsCtx.dailyScanLimitBytes,
+            alertEmail: analyticsCtx.alertEmail,
         });
 
         // Schema discovery pipeline
@@ -183,7 +186,7 @@ export class Backend extends Stack {
         });
 
         // Schema discovery pipeline — constructs EventBridge rules as side effects
-        new SchemaPipeline(this, "schemaPipeline", {
+        const schemaPipeline = new SchemaPipeline(this, "schemaPipeline", {
             rawBucket: schemaIngest.rawBucket,
             docsBucket: schemaIngest.docsBucket,
             schemaKnowledgeBaseId: schemaKb.knowledgeBase.attrKnowledgeBaseId,
@@ -225,6 +228,36 @@ export class Backend extends Stack {
             athenaDataBucketArn: analytics.dataBucketArn,
             dataBucketName: knowledgeBase.dataBucket.bucketName,
             modelId: realtimeMonitorModelId,
+        });
+
+        // External table access: data read for the query roles, catalog read for hydration
+        analytics.grantTableDataRead("AgentRuntimeTableAccess", agents.runtime.role);
+        analytics.grantTableDataRead(
+            "AnalysisRunnerTableAccess",
+            realtimeMonitor.analysisRunnerFunction.role!
+        );
+        analytics.grantCatalogRead(
+            "HydrationCatalogAccess",
+            schemaPipeline.hydrationFunction.role!
+        );
+
+        // Roles customers name in bucket, key and Lake Formation policies
+        new CfnOutput(this, "AgentRuntimeRoleArn", {
+            value: agents.runtime.role.roleArn,
+            description: "Agent runtime role: grant it read access to external tables",
+        });
+        new CfnOutput(this, "AnalysisRunnerRoleArn", {
+            value: realtimeMonitor.analysisRunnerFunction.role!.roleArn,
+            description: "Analysis runner role: grant it read access to external tables",
+        });
+        new CfnOutput(this, "HydrationRoleArn", {
+            value: schemaPipeline.hydrationFunction.role!.roleArn,
+            description:
+                "Schema hydration role: grant it Glue and Lake Formation DESCRIBE on external tables",
+        });
+        new CfnOutput(this, "HydrationFunctionName", {
+            value: schemaPipeline.hydrationFunction.functionName,
+            description: "Run this function after granting access to pick up new tables",
         });
 
         // Export Kinesis stream name for game client event ingestion

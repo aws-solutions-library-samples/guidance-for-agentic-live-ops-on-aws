@@ -41,8 +41,9 @@
         },
 
         "analytics": {
-            "_comment": "Defines the Glue catalog tables and Athena workgroup. Each table entry creates a Glue CfnTable pointing to s3://{dataBucket}/{s3Prefix}. Seed data is loaded separately via 'npm run hydrate-athena'. These tables are the permanent schema — not just seed data. Add/remove tables here to change what Athena can query.",
+            "_comment": "Defines the Glue catalog tables and Athena workgroup. Each csv, json or parquet entry creates a Glue table in databaseName at location (default s3://{dataBucket}/athena/{name}/). An iceberg entry reads an existing Glue table named in glueTable and creates nothing. Optional per-table fields: format, location, glueTable, partitionKeys, locationTemplate, description, column comment, relationships. Cost controls: bytesScannedCutoffPerQuery (default 100 MB), and dailyScanLimitBytes with alertEmail for a daily scan alert. Seed data is loaded separately via 'npm run hydrate-athena'.",
             "databaseName": "liveops",
+            "bytesScannedCutoffPerQuery": 100000000,
             "tables": [
                 {
                     "name": "players",
